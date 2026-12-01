@@ -765,6 +765,11 @@ function init() {
 
   render();
   load();
+
+  // Offline support (skipped in the artifact build, where it isn't allowed).
+  if (!SNAPSHOT && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* app still works online */ });
+  }
 }
 
 init();
