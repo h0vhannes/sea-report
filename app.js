@@ -10,6 +10,27 @@ const SPOTS = [
     lat: 28.4936, lon: 34.5136,
     // Bearing the beach faces (wind FROM this direction is onshore).
     shoreFacing: 100,
+    links: [
+      ['Windguru forecast', 'https://www.windguru.cz/12'],
+      ['Windfinder forecast', 'https://www.windfinder.com/forecast/dahab'],
+      ['Assala weather station', 'https://info.dahab.pro/en/meteo-24'],
+      ['Tide table', 'https://www.tide-forecast.com/locations/Dahab/tides/latest'],
+    ],
+    // Measured wind from the Assala station (info.dahab.pro), published on
+    // Adafruit IO. Its feeds are not public yet (no-key reads return
+    // "not found"), so live readings stay off: set `feed` to enable once the
+    // owner makes the feeds public. Values arrive in m/s.
+    station: {
+      name: 'Assala station',
+      page: 'https://info.dahab.pro/en/meteo-24',
+      feed: null,
+      // feed: {
+      //   base: 'https://io.adafruit.com/api/v2/dahabweather/feeds',
+      //   speed: 'dahab-meteo-station.gw2000a-wind-speed',
+      //   gust: 'dahab-meteo-station.gw2000a-wind-gust',
+      //   dir: 'dahab-meteo-station.gw2000a-wind-direction',
+      // },
+    },
     sites: {
       kite: [
         ['Lagoon', 'Flat, shallow water, ideal for learning and freestyle. Works best in N–NE wind.'],
@@ -101,7 +122,20 @@ function step(v, table, fallback) {
 /* ================= Helpers ================= */
 
 const $ = (s) => document.querySelector(s);
-const kn = (v) => `${Math.round(v)} kn`;
+/* Wind units. All wind data is stored in knots; this only changes display. */
+const UNITS = { kn: { label: 'kn', factor: 1 }, ms: { label: 'm/s', factor: 0.514444 } };
+let unit = (() => { try { return UNITS[localStorage.getItem('seareport:unit')] ? localStorage.getItem('seareport:unit') : 'kn'; } catch { return 'kn'; } })();
+function setUnit(u) {
+  unit = u;
+  try { localStorage.setItem('seareport:unit', u); } catch { /* ignore */ }
+}
+const U = () => UNITS[unit].label;
+// Wind number in the chosen unit, no label. m/s keeps one decimal below 10.
+const wv = (knots) => {
+  const x = knots * UNITS[unit].factor;
+  return unit === 'ms' && x < 10 ? x.toFixed(1) : String(Math.round(x));
+};
+const kn = (knots) => `${wv(knots)} ${U()}`;
 const m = (v) => `${v.toFixed(1)} m`;
 const deg = (v) => `${Math.round(v)}°`;
 const DIRS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -145,6 +179,7 @@ const I = {
   rain: '<svg viewBox="0 0 24 24"><path fill="#aebbc6" d="M18 15H7.5a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.6 2A3.5 3.5 0 0 1 18 15z"/><path stroke="#4a90e2" stroke-width="2" stroke-linecap="round" d="M9 18l-1 3M13 18l-1 3M17 18l-1 3"/></svg>',
   storm: '<svg viewBox="0 0 24 24"><path fill="#8d9aa6" d="M18 15H7.5a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.6 2A3.5 3.5 0 0 1 18 15z"/><path fill="#f5b83d" d="M12 14l-3 5h3l-1 4 4-6h-3l1-3z"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+  ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--muted)"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;color:var(--muted)"><path d="M9 6l6 6-6 6"/></svg>',
   today: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>',
@@ -180,7 +215,7 @@ function wxText(code) {
 
 /* ================= Data ================= */
 
-const state = { spot: SPOTS[0], data: null, loading: false, error: null, tideDay: 0, sportDay: 0 };
+const state = { spot: SPOTS[0], data: null, station: null, loading: false, error: null, tideDay: 0, sportDay: 0 };
 
 function cacheKey(spot) { return `seareport:${spot.id}`; }
 function readCache(spot) {
@@ -365,6 +400,102 @@ async function load(force = false) {
   }
 }
 
+/* ================= Live station ================= */
+
+const MS_TO_KN = 1.943844;
+
+async function loadStation() {
+  const st = state.spot.station;
+  if (!st?.feed || SNAPSHOT) return;
+  const get = (key) => fetch(`${st.feed.base}/${key}/data?limit=100`, { signal: AbortSignal.timeout(15000) })
+    .then((r) => { if (!r.ok) throw new Error(`Station ${r.status}`); return r.json(); });
+  try {
+    const [sp, gu, di] = await Promise.all([get(st.feed.speed), get(st.feed.gust), get(st.feed.dir)]);
+    if (!sp.length) return;
+    const at = (row) => new Date(row.created_at).getTime();
+    // Average speed (m/s) of readings between `from` and `to` minutes ago.
+    const avg = (from, to) => {
+      const xs = sp.filter((r) => { const a = (Date.now() - at(r)) / 60e3; return a >= from && a < to; }).map((r) => +r.value);
+      return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
+    };
+    const recent = avg(0, 15), earlier = avg(45, 75);
+    state.station = {
+      wind: +sp[0].value * MS_TO_KN,
+      gust: gu[0] ? +gu[0].value * MS_TO_KN : null,
+      dir: di[0] ? +di[0].value : null,
+      at: at(sp[0]),
+      trend: recent != null && earlier != null ? (recent - earlier) * MS_TO_KN : null,
+    };
+  } catch {
+    state.station = null;
+  }
+  render();
+}
+
+// Live reading if it is recent enough to trust, else null.
+function liveStation() {
+  const s = state.station;
+  return s && Date.now() - s.at < 30 * 60e3 ? s : null;
+}
+
+function stationCard(d) {
+  const s = liveStation(), st = state.spot.station;
+  if (!s) return '';
+  const mins = Math.max(0, Math.round((Date.now() - s.at) / 60e3));
+  const trend = s.trend == null ? '' : s.trend > 1.5 ? ' · rising ↑' : s.trend < -1.5 ? ' · dropping ↓' : ' · steady';
+  const diff = s.wind - d.hours[d.nowIdx].wind;
+  const warn = Math.abs(diff) >= 6
+    ? `<div class="warn">Measured wind is ${kn(Math.abs(diff))} ${diff > 0 ? 'stronger' : 'lighter'} than the forecast right now. Trust the station.</div>` : '';
+  return `<section><h2>Measured now</h2><div class="card">
+    <div class="row"><b class="num" style="font-size:20px">${kn(s.wind)}</b>${s.dir != null ? arrow(s.dir) + ` <span class="muted">${compass(s.dir)}</span>` : ''}
+    <span class="spacer"></span><span class="small muted">${mins} min ago</span></div>
+    <div class="small muted">${esc(st.name)}${s.gust != null ? ` · gusts ${kn(s.gust)}` : ''}${trend}</div>${warn}</div></section>`;
+}
+
+// Short warning for the kite page when the station disagrees with the forecast.
+function stationWarning(d) {
+  const s = liveStation();
+  if (!s) return '';
+  const diff = s.wind - d.hours[d.nowIdx].wind;
+  return Math.abs(diff) >= 6
+    ? `<div class="warn">Right now the ${esc(state.spot.station.name)} measures ${kn(s.wind)}, ${kn(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than forecast. Today's rating may be off.</div>` : '';
+}
+
+function linksList(filter = () => true) {
+  const links = (state.spot.links || []).filter(([name]) => filter(name));
+  if (!links.length) return '';
+  return `<section><h2>More detail</h2><div class="list">${links.map(([name, url]) =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener"><span class="grow">${esc(name)}</span><span class="muted small">${esc(new URL(url).hostname.replace(/^www\./, ''))}</span>${I.ext}</a>`).join('')}</div></section>`;
+}
+
+function unitSwitch() {
+  return `<div class="seg" role="group" aria-label="Wind units">${Object.entries(UNITS).map(([k, u]) =>
+    `<button data-unit="${k}" aria-pressed="${k === unit}">${u.label}</button>`).join('')}</div>`;
+}
+
+/* Kite wind scale: what each wind range means for riding. Knots. */
+const KITE_BANDS = [
+  [0, 9, 'poor', 'Too light'],
+  [9, 12, 'fair', 'Light · big kite or foil'],
+  [12, 25, 'great', 'Kiteable'],
+  [25, 30, 'fair', 'Strong · small kite'],
+  [30, 40, 'poor', 'Too strong'],
+];
+function kiteScale(windKn) {
+  const max = 40, w = Math.min(windKn, max - 0.5);
+  const bar = KITE_BANDS.map(([a, b, cls]) => `<i class="r-${cls}" style="flex:${b - a}"></i>`).join('');
+  const rows = KITE_BANDS.map(([a, b, cls, label]) => {
+    const range = b === max ? `over ${kn(a)}` : a === 0 ? `under ${kn(b)}` : `${wv(a)}–${kn(b)}`;
+    const here = windKn >= a && (windKn < b || b === max);
+    return `<div class="factor r-${cls}${here ? ' here' : ''}"><span class="dot"></span><span class="k num">${range}</span><span>${label}</span></div>`;
+  }).join('');
+  return `<section><h2>Wind scale</h2><div class="card">
+    <div class="scale">${bar}<b style="left:${w / max * 100}%" title="${kn(windKn)}"></b></div>
+    <div class="factors" style="margin-top:12px">${rows}</div>
+    <p class="small muted" style="margin:10px 0 0">Gusts more than ${kn(10)} above the wind lower the rating, and offshore wind always rates Poor. The marker shows the forecast wind above (${kn(windKn)}).</p>
+  </div></section>`;
+}
+
 /* ================= Charts ================= */
 
 function sparkline(values, { color = 'var(--accent)', fill = true, marker = null } = {}) {
@@ -437,7 +568,7 @@ function windColor(w) {
 /* ================= Views ================= */
 
 function viewHome(d) {
-  const c = d.current, now = d.hours[d.nowIdx], spot = state.spot;
+  const c = d.current, now = d.hours[d.nowIdx], spot = state.spot, live = liveStation();
   const nextTide = d.tides.find((t) => t.pos > d.nowIdx);
   const rising = nextTide ? nextTide.type === 'high' : null;
   const sports = SPORTS.map((s) => {
@@ -445,7 +576,7 @@ function viewHome(d) {
     const ref = sum.best ? d.hours.find((h) => h.t === sum.best.start) : sum.peak;
     const when = sum.best
       ? `<b>${hhmm(sum.best.start)}–${String(+hourLabel(sum.best.end) + 1).padStart(2, '0')}:00</b> ${sum.label}`
-      : sum.peak ? `No good window ${sum.label}` : 'No daylight data';
+      : sum.score >= 0.6 ? `<b>Around ${hhmm(sum.peak.t)}</b> ${sum.label}` : sum.peak ? `No good window ${sum.label}` : 'No daylight data';
     return `<a href="#${s.id}" class="sport r-${sum.rating.cls}">
       <div class="row"><span class="icon">${I[s.id]}</span><span class="spacer"></span><span class="badge">${sum.rating.label}</span></div>
       <div class="name">${s.name}</div>
@@ -459,7 +590,7 @@ function viewHome(d) {
     <section style="margin-top:8px">
       <div class="now">
         <a href="#weather"><div class="label">Air</div><div class="value num">${Math.round(c.temperature_2m)}<small>°C</small></div><div class="sub">${wxText(c.weather_code)}</div></a>
-        <a href="#wind"><div class="label">Wind</div><div class="value num">${Math.round(c.wind_speed_10m)}<small>kn</small></div><div class="sub">${arrow(c.wind_direction_10m)} ${compass(c.wind_direction_10m)}</div></a>
+        <a href="#wind"><div class="label">Wind</div><div class="value num">${wv(live ? live.wind : c.wind_speed_10m)}<small>${U()}</small></div><div class="sub">${arrow(live?.dir ?? c.wind_direction_10m)} ${compass(live?.dir ?? c.wind_direction_10m)}${live ? ' · live' : ''}</div></a>
         <a href="#water"><div class="label">Water</div><div class="value num">${now.sst != null ? now.sst.toFixed(0) : '–'}<small>°C</small></div><div class="sub">${wetsuit(now.sst ?? 25)[0]} suit</div></a>
         <a href="#tides"><div class="label">Tide</div><div class="value">${rising == null ? '–' : rising ? '↑' : '↓'}<small>${rising ? 'rising' : 'falling'}</small></div><div class="sub">${nextTide ? `${nextTide.type === 'high' ? 'High' : 'Low'} ${hhmm(nextTide.t)}` : ''}</div></a>
       </div>
@@ -473,7 +604,7 @@ function viewHome(d) {
     <section>
       <h2>Next 24 hours</h2>
       <div class="tiles">
-        ${tile('#wind', 'Wind', I.wind, `${Math.round(Math.min(...next24.map((h) => h.wind)))}–${Math.round(Math.max(...next24.map((h) => h.wind)))} kn`, sparkline(next24.map((h) => h.wind), { color: 'var(--wind)', marker: 0 }))}
+        ${tile('#wind', 'Wind', I.wind, `${wv(Math.min(...next24.map((h) => h.wind)))}–${kn(Math.max(...next24.map((h) => h.wind)))}`, sparkline(next24.map((h) => h.wind), { color: 'var(--wind)', marker: 0 }))}
         ${tile('#water', 'Waves', I.water, `${Math.max(...next24.map((h) => h.wave ?? 0)).toFixed(1)} m max`, sparkline(next24.map((h) => h.wave), { color: 'var(--sea)', marker: 0 }))}
         ${tile('#tides', 'Tides', I.tide, `${(Math.max(...next24.map((h) => h.sea)) - Math.min(...next24.map((h) => h.sea))).toFixed(1)} m range`, sparkline(next24.map((h) => h.sea), { color: 'var(--sea)', marker: 0 }))}
         ${tile('#weather', 'Air', I.weather, `${Math.round(Math.min(...next24.map((h) => h.temp)))}–${Math.round(Math.max(...next24.map((h) => h.temp)))}°C`, sparkline(next24.map((h) => h.temp), { color: 'var(--warm)', marker: 0 }))}
@@ -491,27 +622,29 @@ function viewWind(d) {
   const hrs = d.hours.slice(d.nowIdx, d.nowIdx + 48);
   const maxW = Math.max(30, ...hrs.map((h) => h.gust));
   const strip = hourStrip(hrs, d, (h) => `
-      <span class="v num">${Math.round(h.wind)}</span>
+      <span class="v num">${wv(h.wind)}</span>
       <div class="bar"><i style="height:${h.wind / maxW * 100}%;background:${windColor(h.wind)}"></i><span class="gust" style="bottom:${h.gust / maxW * 100}%"></span></div>
-      <span class="t num">G${Math.round(h.gust)}</span>
+      <span class="t num">G${wv(h.gust)}</span>
       ${arrow(h.dir)}`);
   const days = d.days.map((x) => `
       <div><span class="day">${dayLabel(x.date, d.today)}</span>${arrow(x.dir)}<span class="muted small" style="width:34px">${compass(x.dir)}</span>
-      <span class="grow num"><b>${Math.round(x.windMax)}</b> kn <span class="muted">· gusts ${Math.round(x.gustMax)}</span></span>
+      <span class="grow num"><b>${wv(x.windMax)}</b> ${U()} <span class="muted">· G${wv(x.gustMax)}</span></span>
       <span class="badge r-${rate(SPORTS[0].score({ wind: x.windMax, gust: x.gustMax, dir: x.dir }, spot)).cls}">${rate(SPORTS[0].score({ wind: x.windMax, gust: x.gustMax, dir: x.dir }, spot)).label}</span></div>`).join('');
   return `
     <section style="margin-top:8px"><div class="card hero">
       ${compassDial(c.wind_direction_10m, spot.shoreFacing)}
-      <div>
-        <div class="big num">${Math.round(c.wind_speed_10m)}<small>kn</small></div>
-        <div class="meta">Gusts <b>${Math.round(c.wind_gusts_10m)} kn</b></div>
+      <div style="flex:1;min-width:0">
+        <div class="row" style="align-items:flex-start"><div class="big num">${wv(c.wind_speed_10m)}<small>${U()}</small></div><span class="spacer"></span>${unitSwitch()}</div>
+        <div class="meta">Gusts <b>${kn(c.wind_gusts_10m)}</b></div>
         <div class="meta">From <b>${compass(c.wind_direction_10m)}</b> (${deg(c.wind_direction_10m)}) · <b>${rel}</b></div>
       </div>
     </div></section>
+    ${stationCard(d)}
     <section><h2>Next 48 hours</h2><div class="card" style="padding:10px 16px">${strip}
-      <div class="legend"><span class="r-good" style="--rc:var(--great)">12–25 kn kite range</span><span style="--rc:var(--fair)">marginal</span><span style="--rc:var(--poor)">&gt;30 kn</span><span>Line = gust · G = gust kn</span></div></div></section>
+      <div class="legend"><span class="r-good" style="--rc:var(--great)">${wv(12)}–${kn(25)} kite range</span><span style="--rc:var(--fair)">marginal</span><span style="--rc:var(--poor)">&gt;${kn(30)}</span><span>Line and G = gusts</span></div></div></section>
     <section><h2>7-day max wind · kite rating</h2><div class="list">${days}</div></section>
-    <p class="note">Arrows point where the wind blows to. In ${esc(spot.name)} the beach faces ~${compass(spot.shoreFacing)}; northerly winds are side-shore and the classic kite setup. Offshore (westerly) wind is dangerous for kiting.</p>`;
+    <p class="note">Arrows point where the wind blows to. In ${esc(spot.name)} the beach faces ~${compass(spot.shoreFacing)}; northerly winds are side-shore and the classic kite setup. Offshore (westerly) wind is dangerous for kiting.</p>
+    ${linksList()}`;
 }
 
 function compassDial(fromDeg, facing) {
@@ -589,7 +722,8 @@ function viewTides(d) {
     <section><h2>Sun</h2><div class="list">
       <div><span class="grow">Sunrise</span><b class="num">${hhmm(day.sunrise)}</b></div>
       <div><span class="grow">Sunset</span><b class="num">${hhmm(day.sunset)}</b></div></div></section>
-    <p class="note">Red Sea tides are small (usually under 1 m), but low tide matters for shore entries over reef flats, e.g. at the Lighthouse and Lagoon. Heights are model estimates relative to mean sea level.</p>`;
+    <p class="note">Red Sea tides are small (usually under 1 m), but low tide matters for shore entries over reef flats, e.g. at the Lighthouse and Lagoon. Heights are model estimates relative to mean sea level.</p>
+    ${linksList((n) => n.startsWith('Tide'))}`;
 }
 
 function viewWeather(d) {
@@ -631,7 +765,7 @@ function viewSport(d, id) {
   const factors = id === 'kite'
     ? [
         ['Wind', `${kn(ref.wind)} from ${compass(ref.dir)}`, ref.wind >= 12 && ref.wind <= 25 ? 'great' : ref.wind >= 9 && ref.wind <= 30 ? 'fair' : 'poor'],
-        ['Gusts', `${kn(ref.gust)} (+${Math.round(ref.gust - ref.wind)})`, rc(ref.gust - ref.wind, 6, 10)],
+        ['Gusts', `${kn(ref.gust)} (+${wv(ref.gust - ref.wind)})`, rc(ref.gust - ref.wind, 6, 10)],
         ['Direction', shoreRelation(ref.dir, spot.shoreFacing), { onshore: 'fair', 'side-on': 'great', 'side-shore': 'great', 'side-off': 'fair', offshore: 'poor' }[shoreRelation(ref.dir, spot.shoreFacing)]],
         ['Water', `${ref.sst?.toFixed(0)}°C · ${suit}`, 'good'],
       ]
@@ -652,21 +786,23 @@ function viewSport(d, id) {
 
   const windows = d.days.map((x, i) => {
     const s = sportSummary(d, sport, i);
-    const txt = s.best ? `${hhmm(s.best.start)}–${String(+hourLabel(s.best.end) + 1).padStart(2, '0')}:00` : '—';
+    const txt = s.best ? `${hhmm(s.best.start)}–${String(+hourLabel(s.best.end) + 1).padStart(2, '0')}:00` : s.score >= 0.6 ? `Around ${hhmm(s.peak.t)}` : '—';
     return `<div><span class="day">${dayLabel(x.date, d.today)}</span><span class="grow num">${txt}</span><span class="badge r-${s.rating.cls}">${s.rating.label}</span></div>`;
   }).join('');
 
   const sites = (spot.sites[id] || []).map(([n, t]) => `<div class="site"><b>${esc(n)}</b><span>${esc(t)}</span></div>`).join('');
 
   return `
+    ${id === 'kite' ? stationWarning(d) : ''}
     <section style="margin-top:8px"><div class="card hero r-${sum.rating.cls}">
       <span style="width:56px;height:56px;color:var(--rc);flex:none">${I[id]}</span>
       <div><div class="big" style="font-size:36px;color:var(--rc)">${sum.rating.label}</div>
-      <div class="meta">${esc(sport.name)} ${sum.label} · ${sum.best ? `best <b>${hhmm(sum.best.start)}–${String(+hourLabel(sum.best.end) + 1).padStart(2, '0')}:00</b>` : 'no good window'}</div></div>
+      <div class="meta">${esc(sport.name)} ${sum.label} · ${sum.best ? `best <b>${hhmm(sum.best.start)}–${String(+hourLabel(sum.best.end) + 1).padStart(2, '0')}:00</b>` : sum.score >= 0.6 ? `best <b>around ${hhmm(sum.peak.t)}</b>` : 'no good window'}</div></div>
     </div></section>
     <section><h2>Conditions ${sum.best ? 'in best window' : 'at peak'}</h2><div class="card factors">
       ${factors.map(([k, v, r]) => `<div class="factor r-${r}"><span class="dot"></span><span class="k">${k}</span><span>${esc(v)}</span></div>`).join('')}
     </div></section>
+    ${id === 'kite' ? kiteScale(ref.wind) : ''}
     <section><h2>Hour by hour</h2><div class="card">
       <div class="timeline">${timeline}<span></span><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></div>
       <div class="legend"><span class="r-great">Great</span><span class="r-good">Good</span><span class="r-fair">Fair</span><span class="r-poor">Poor</span>${sport.daylight ? '<span class="r-none">Dark</span>' : ''}</div>
@@ -678,9 +814,9 @@ function viewSport(d, id) {
 
 function ratingNote(id) {
   return {
-    kite: 'Rating uses wind 12–25 kn as ideal, penalises gusty (>10 kn spread) and offshore wind.',
-    snorkel: 'Rating favours wind under 8 kn and waves under 0.3 m. Daylight hours only.',
-    freedive: 'Strictest calm-water rating: wind under 6 kn, waves under 0.25 m. Never dive alone.',
+    kite: `Rating uses wind ${wv(12)}–${kn(25)} as ideal, penalises gusty (more than ${kn(10)} spread) and offshore wind.`,
+    snorkel: `Rating favours wind under ${kn(8)} and waves under 0.3 m. Daylight hours only.`,
+    freedive: `Strictest calm-water rating: wind under ${kn(6)}, waves under 0.25 m. Never dive alone.`,
     scuba: 'Tolerates more wind and chop than snorkelling; entries get hard above ~1 m waves.',
   }[id];
 }
@@ -749,22 +885,25 @@ function init() {
   sel.addEventListener('change', () => {
     state.spot = SPOTS.find((s) => s.id === sel.value);
     $('#spotName').textContent = state.spot.name;
-    state.data = null; render(); load();
+    state.data = null; state.station = null; render(); load(); loadStation();
   });
 
-  $('#refresh').addEventListener('click', () => load(true));
+  $('#refresh').addEventListener('click', () => { load(true); loadStation(); });
   $('#back').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#today')));
   $('#view').addEventListener('click', (e) => {
     const chip = e.target.closest('[data-tide]');
     if (chip) { state.tideDay = +chip.dataset.tide; render(); }
+    const u = e.target.closest('[data-unit]');
+    if (u) { setUnit(u.dataset.unit); render(); }
     if (e.target.closest('#retry')) load(true);
   });
   window.addEventListener('hashchange', render);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); loadStation(); } });
   window.addEventListener('online', () => load(true));
 
   render();
   load();
+  loadStation();
 
   // Offline support (skipped in the artifact build, where it isn't allowed).
   if (!SNAPSHOT && 'serviceWorker' in navigator) {

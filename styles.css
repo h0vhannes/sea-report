@@ -66,6 +66,7 @@ body {
 button, select { font: inherit; color: inherit; }
 a { color: inherit; text-decoration: none; }
 .num { font-variant-numeric: tabular-nums; }
+svg.arrow { width: 16px; height: 16px; flex: none; color: var(--muted); }
 
 /* ---------- Top bar ---------- */
 .topbar {
@@ -211,6 +212,20 @@ h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacin
 .site { flex-direction: column; align-items: flex-start !important; gap: 2px !important; }
 .site b { font-weight: 650; }
 .site span { font-size: 13px; color: var(--muted); }
+
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 10px; padding: 2px; flex: none; }
+.seg button { border: 0; background: none; padding: 6px 10px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; min-height: 32px; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.warn { margin-top: 10px; padding: 10px 12px; border-radius: 12px; font-size: 13.5px; background: color-mix(in srgb, var(--fair) 16%, var(--surface)); }
+section > .warn { margin-top: 8px; }
+.scale { position: relative; display: flex; gap: 2px; height: 12px; margin-top: 6px; }
+.scale i { background: var(--rc); border-radius: 3px; }
+.scale b { position: absolute; top: -5px; width: 4px; height: 22px; margin-left: -2px; border-radius: 2px; background: var(--text); box-shadow: 0 0 0 2px var(--surface); }
+.factor.here { font-weight: 650; }
+.scale ~ .factors .k { width: 104px; white-space: nowrap; }
+.factor.here .k { color: var(--text); }
+.list a { color: inherit; }
+.list a:active { background: var(--surface-2); }
 
 .wetsuit { display: flex; align-items: center; gap: 14px; }
 .wetsuit .mm { white-space: nowrap; font-size: 30px; font-weight: 750; color: var(--accent); }

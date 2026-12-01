@@ -6,7 +6,7 @@
    localStorage with its real fetch time, and shows it when offline. */
 'use strict';
 
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = `sea-report-shell-${VERSION}`;
 const SHELL_FILES = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
